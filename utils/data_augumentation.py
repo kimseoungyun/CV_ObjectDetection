@@ -6,7 +6,6 @@
 # data augumentation BBoxごと変形させる
 
 import torch
-from torchvision import transforms
 import cv2
 import numpy as np
 import types
@@ -242,7 +241,7 @@ class RandomSampleCrop(object):
         height, width, _ = image.shape
         while True:
             # randomly choose a mode
-            mode = random.choice(self.sample_options)
+            mode = self.sample_options[random.randint(len(self.sample_options))]
             if mode is None:
                 return image, boxes, labels
 

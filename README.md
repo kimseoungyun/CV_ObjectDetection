@@ -1,4 +1,31 @@
-# ObjectDetection 프로젝트
+# SSD300 · PASCAL VOC 2012
+
+A PyTorch object detector with a VGG16 backbone, multiscale predictions and MultiBox loss.
+
+[Training](SSD_training.py) · [Model and loss](utils/ssd_model.py) · [Box matching](utils/match.py) · [Project report](DL_final(최종).pdf)
+
+## Quick start
+
+Use a recent Python environment with the appropriate PyTorch build for your CPU or GPU.
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest test_training
+python SSD_training.py --help
+```
+
+The unit test uses a small linear model and temporary files to check epoch boundaries, validation and checkpoint output. Training requires a VOC root containing `JPEGImages/`, `Annotations/` and `ImageSets/Main/{train,val}.txt`, plus compatible VGG16 reduced-FC weights.
+
+```sh
+python SSD_training.py --voc data/VOCdevkit/VOC2012 --vgg weights/vgg16_reducedfc.pth --epochs 1 --batch-size 2 --output runs/first
+python SSD_training.py --voc data/VOCdevkit/VOC2012 --weights runs/first/ssd300_1.pth --start-epoch 1 --epochs 1 --output runs/second
+```
+
+Use a new output folder for each run. The second command initializes model weights only. Optimizer and random states start fresh. Validation and saving occur every 10 epochs by default and at the final epoch. CSV losses are sums over batches. A blank validation field means validation was skipped. This script does not compute mAP.
+
+---
+
+## 실험 기록
 
 ## 프로젝트 소개
 - VGGNet 구조를 활용해서 이미지로부터 객체(object)를 검출(detection)하는 모델의 성능을 높이는 프로젝트를 진행했습니다.
@@ -12,9 +39,9 @@
 - SSD 모델
 
 ## 파일 설명
-- SSD_training.py 파일에서 전체적인 학습을 진행하여 가중치을 추출해냅니다.
+- SSD_training.py 파일에서 전체적인 학습을 진행하여 가중치를 추출해냅니다.
 - utils 폴더에는 SSD_training.py에서 사용할 함수를 모아놓은 디렉토리입니다. (미리 구현된 코드를 활용했습니다.)
-- data_augmentation.py 파일은 증강기법(augmentation)을 구현해놓은 파일입니다.
+- data_augumentation.py 파일은 증강기법(augmentation)을 구현해놓은 파일입니다.
 - match.py 파일은 실제 객체 box와 모델이 예측한 box를 매칭하는 함수를 구현한 파일입니다.
 - ssd_model.py, ssd_model_modified.py, ssd_predict_show.py 파일은 ssd 모델을 사용하기 위한 함수들을 모아놓은 파일입니다.
 
