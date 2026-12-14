@@ -1,67 +1,53 @@
-# SSD300 · PASCAL VOC 2012
+# SSD300 · Revisiting small-object detection on PASCAL VOC
 
-A PyTorch object detector with a VGG16 backbone, multiscale predictions and MultiBox loss.
+How much can one anchor change improve small-object matching? On VOC 2012 validation annotations, changing one square per location increased prior coverage at IoU 0.50 from **53.32% to 68.75%**. At IoU 0.75, coverage fell. Measuring detection AP requires a separate training run.
 
-[Training](SSD_training.py) · [Model and loss](utils/ssd_model.py) · [Box matching](utils/match.py) · [Project report](DL_final(최종).pdf)
+[실험 기록과 재현 명령](CPU_EXPERIMENT.md) · [클래스별 결과](results/coverage.csv) · [쌍체 비교](results/paired.csv) · [2023년 팀 발표자료](DL_final%28최종%29.pdf)
 
-## CPU study · 2026
+## 2023년에 남긴 질문
 
-[Results and reproducible commands](CPU_EXPERIMENT.md) · [VOC evaluator](voc_eval.py) · [Paired comparison](results/paired.csv)
+2023년 3월부터 6월까지 팀 프로젝트에서 VGG16 기반 SSD300으로 VOC 2012 객체를 검출했습니다. 제공된 SSD 구현을 바탕으로 학습 코드를 수정하고 최적화 방법과 학습 기간에 따른 성능을 비교했습니다. 작은 물체를 자주 놓쳐 기본 박스의 크기와 비율도 바꾸려 했지만, 예측 헤드가 출력하는 박스 수와 맞지 않아 당시에는 변경을 되돌렸습니다.
 
-Changing only the smallest square prior from 30 to 18 pixels raised small-object prior coverage at IoU 0.50 from 53.32% to 68.75% on VOC 2012 val. At IoU 0.75 it fell from 10.08% to 6.87%. This measures geometric overlap before learning. Detection AP remains unverified.
+2026년에 이 문제를 다시 살펴보면서 먼저 한 가지를 확인했습니다. **학습을 시작하기 전부터 작은 물체와 겹치는 기본 박스가 부족했을까?** 각 정답 상자와 가장 많이 겹치는 기본 박스를 찾고, 그 IoU가 기준 이상인 정답의 비율을 측정했습니다.
 
-![SSD300 prior study](results/priors.png)
+## 어떤 박스를 바꿨나
 
-## Quick start
+![학습 세트의 크기별 탐색과 검증 세트의 객체 크기별 매칭률](results/priors.png)
 
-Use a recent Python environment with the appropriate PyTorch build for your CPU or GPU.
+| 실험 | 작은 물체 | 중간 물체 | 큰 물체 | 전체 |
+| --- | ---: | ---: | ---: | ---: |
+| 기존 SSD300 | 53.32% | 95.17% | 99.85% | 92.26% |
+| 첫 특징맵의 기준 크기를 30 → 24 px로 변경 | 68.36% | 91.16% | 99.85% | 92.80% |
+| **첫 정사각형만 30 → 18 px로 변경** | **68.75%** | **95.17%** | **99.85%** | **94.24%** |
+
+VOC 2012 val 5,823장, difficult 제외 13,841개 정답, IoU ≥ 0.50 기준입니다. 300 × 300 입력에서 면적이 32² 픽셀 미만이면 작은 물체로 분류했습니다.
+
+첫 실험에서는 직사각형과 두 번째 정사각형도 함께 작아져 중간 물체의 매칭률이 떨어졌습니다. 그래서 두 번째 실험에서는 38 × 38 특징맵의 각 위치에서 가장 작은 정사각형만 바꿨습니다. 전체 박스 8,732개 가운데 1,444개의 폭과 높이만 달라집니다. 중심 위치와 예측 헤드 크기는 그대로입니다.
+
+작은 물체 1,776개 중 기준을 넘은 정답은 947개에서 1,221개로 늘었습니다. 새로 매칭된 291개와 매칭을 잃은 17개를 함께 집계했습니다. 단, **IoU 0.75에서는 10.08%에서 6.87%로 하락**했습니다. 같은 검증 세트를 두 설계에 사용한 탐색 실험입니다. 실제 검출 성능은 같은 초기 가중치로 재학습한 뒤 AP와 작은 물체 재현율로 비교해야 합니다.
+
+## 코드에서 달라진 부분
+
+| 기존 제약 | 변경 내용 |
+| --- | --- |
+| 기본 박스를 조정할 때 모델 설정을 직접 수정해야 했습니다. | [공통 설정](utils/config.py)으로 학습과 평가에 같은 옵션을 적용하고 원래 설정을 기본값으로 유지했습니다. |
+| 손실 로그만으로는 어느 클래스에서 놓쳤는지 알기 어려웠습니다. | [평가기](voc_eval.py)가 클래스별 AP50, 재현율, 작은 물체 재현율을 따로 출력합니다. |
+| 정답이 없는 이미지와 중복 검출을 확인할 방법이 부족했습니다. | [회귀 테스트](test_voc.py)에서 빈 정답, difficult, 중복 검출, 변경된 박스 수와 손실 계산을 검사합니다. |
+
+## 실행
+
+Python 3.12에서 검증했습니다. 아래 두 검사는 VOC 이미지나 사전학습 가중치 없이 실행할 수 있습니다.
 
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -v
-python SSD_training.py --help
+python smoke_voc.py
 ```
 
-The unit test uses a small linear model and temporary files to check epoch boundaries, validation and checkpoint output. Training requires a VOC root containing `JPEGImages/`, `Annotations/` and `ImageSets/Main/{train,val}.txt`, plus compatible VGG16 reduced-FC weights.
+VOC 2012의 `Annotations`와 `ImageSets/Main`이 있으면 아래 명령으로 정답 상자의 매칭률을 계산할 수 있습니다. 출력은 새 폴더에 저장합니다.
 
 ```sh
-python SSD_training.py --voc data/VOCdevkit/VOC2012 --vgg weights/vgg16_reducedfc.pth --epochs 1 --batch-size 2 --output runs/first
-python SSD_training.py --voc data/VOCdevkit/VOC2012 --weights runs/first/ssd300_1.pth --start-epoch 1 --epochs 1 --output runs/second
+python voc_eval.py --voc data/VOC2012 --split val --square-only --scales 18 30 --out runs/val_comparison
 ```
 
-Use a new output folder for each run. The second command initializes model weights only. Optimizer and random states start fresh. Validation and saving occur every 10 epochs by default and at the final epoch. CSV losses are sums over batches. A blank validation field means validation was skipped. This script does not compute mAP.
-
----
-
-## 2023년 팀 프로젝트 기록
-
-## 프로젝트 소개
-- VGGNet 구조를 활용해서 이미지로부터 객체(object)를 검출(detection)하는 모델의 성능을 높이는 프로젝트를 진행했습니다.
-
-## 프로젝트 기간
-- 2023.03 ~ 2023.06
-
-## 사용한 기법
-- VOC2012 데이터
-- VGGNet 백본 모델
-- SSD 모델
-
-## 파일 설명
-- SSD_training.py 파일에서 전체적인 학습을 진행하여 가중치를 추출해냅니다.
-- utils 폴더에는 SSD_training.py에서 사용할 함수를 모아놓은 디렉토리입니다. (미리 구현된 코드를 활용했습니다.)
-- data_augumentation.py 파일은 증강기법(augmentation)을 구현해놓은 파일입니다.
-- match.py 파일은 실제 객체 box와 모델이 예측한 box를 매칭하는 함수를 구현한 파일입니다.
-- ssd_model.py, ssd_model_modified.py, ssd_predict_show.py 파일은 ssd 모델을 사용하기 위한 함수들을 모아놓은 파일입니다.
-
-## 기술적 역할
-- 파이프라인 및 기타 코드 전체 작성
-- 가설검증
-- 하이퍼파라미터 튜닝 및 다양한 기법(최적화 함수, loss 함수 등) 실험
-
-## 배운 점
-- 처음 해보는 딥러닝 프로젝트여서 컴퓨터 비전 모델들의 특징과 구조를 공부해볼 수 있는 프로젝트였습니다
-- 딥러닝 모델 학습의 전체적인 파이프라인과 사용되는 기법들을 이해하고 공부해볼 수 있는 프로젝트였습니다.
-- 시간이 주어진다고 성능을 무조건적으로 올릴 수 있는게 아니라는 것을 알 수 있었습니다.
-- 생각보다 학습에 시간이 오래 할애되기 때문에, 확실한 논리로 가설을 세우고 실험해야한다는 것을 느꼈습니다.
-- 자원에 따라 학습속도차이가 상당히 많이 나기 때문에, 자원의 중요성을 느꼈습니다.
-- 하이퍼파라미터 튜닝으로 성능을 높이는 데에는 한계가 있으니 더 중요한 백본 구조나 모델 구조에 조금 더 신경쓰고, 앙상블 기법도 꼭 사용해봐야하는 것도 크게 느끼게 되었습니다.
+[전체 실험 절차](CPU_EXPERIMENT.md)에는 두 설계의 학습 세트 탐색, 검증 세트 비교, 그림 생성과 [SSD 학습](SSD_training.py) 명령이 있습니다. `--weights`로 시작하면 모델 가중치만 복원되며 옵티마이저와 난수 상태는 새로 시작합니다.
