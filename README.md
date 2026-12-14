@@ -4,13 +4,21 @@ A PyTorch object detector with a VGG16 backbone, multiscale predictions and Mult
 
 [Training](SSD_training.py) · [Model and loss](utils/ssd_model.py) · [Box matching](utils/match.py) · [Project report](DL_final(최종).pdf)
 
+## CPU study · 2026
+
+[Results and reproducible commands](CPU_EXPERIMENT.md) · [VOC evaluator](voc_eval.py) · [Paired comparison](results/paired.csv)
+
+Changing only the smallest square prior from 30 to 18 pixels raised small-object prior coverage at IoU 0.50 from 53.32% to 68.75% on VOC 2012 val. At IoU 0.75 it fell from 10.08% to 6.87%. This measures geometric overlap before learning. Detection AP remains unverified.
+
+![SSD300 prior study](results/priors.png)
+
 ## Quick start
 
 Use a recent Python environment with the appropriate PyTorch build for your CPU or GPU.
 
 ```sh
 python -m pip install -r requirements.txt
-python -m unittest test_training
+python -m unittest discover -v
 python SSD_training.py --help
 ```
 
@@ -25,7 +33,7 @@ Use a new output folder for each run. The second command initializes model weigh
 
 ---
 
-## 실험 기록
+## 2023년 팀 프로젝트 기록
 
 ## 프로젝트 소개
 - VGGNet 구조를 활용해서 이미지로부터 객체(object)를 검출(detection)하는 모델의 성능을 높이는 프로젝트를 진행했습니다.
