@@ -12,6 +12,7 @@ import torch
 import cv2
 import numpy as np
 import os.path as osp
+from pathlib import Path
 from itertools import product as product
 from math import sqrt as sqrt
 
@@ -57,7 +58,7 @@ def make_datapath_list(rootpath):
     train_img_list = list()
     train_anno_list = list()
 
-    for line in open(train_id_names):
+    for line in Path(train_id_names).read_text().splitlines():
         file_id = line.strip()  # 공백과 줄바꿈 제거
         img_path = (imgpath_template % file_id)  # 이미지의 경로
         anno_path = (annopath_template % file_id)  # 어노테이션의 경로
@@ -68,7 +69,7 @@ def make_datapath_list(rootpath):
     val_img_list = list()
     val_anno_list = list()
 
-    for line in open(val_id_names):
+    for line in Path(val_id_names).read_text().splitlines():
         file_id = line.strip()  # 공백과 줄바꿈 제거
         img_path = (imgpath_template % file_id)  # 이미지의 경로
         anno_path = (annopath_template % file_id)  # 어노테이션의 경로
@@ -148,13 +149,15 @@ class Anno_xml2list(object):
                 bndbox.append(cur_pixel)
 
             # 어노테이션의 클래스명 index를 취득하여 추가
+            if bndbox[2] <= bndbox[0] or bndbox[3] <= bndbox[1]:
+                continue  # avoid log(0) in the encoded width or height
             label_idx = self.classes.index(name)
             bndbox.append(label_idx)
 
             # res에 [xmin, ymin, xmax, ymax, label_ind]을 더한다
             ret += [bndbox]
 
-        return np.array(ret)  # [[xmin, ymin, xmax, ymax, label_ind], ... ]
+        return np.asarray(ret, dtype=np.float32).reshape(-1, 5)  # [[xmin, ymin, xmax, ymax, label_ind], ... ]
 
 
 # 입력 이미지의 전처리를 수행하는 클래스
@@ -244,6 +247,8 @@ class VOCDataset(data.Dataset):
         # 1. 이미지 읽기
         image_file_path = self.img_list[index]
         img = cv2.imread(image_file_path)  # [높이][폭][색BGR]
+        if img is None:
+            raise FileNotFoundError(image_file_path)
         height, width, channels = img.shape  # 이미지의 크기 취득
 
         # 2. xml 형식의 어노테이션 정보를 리스트에 저장
@@ -438,6 +443,7 @@ class DBox(object):
         self.max_sizes = cfg['max_sizes']
         # [60, 111, …] 큰 정사각형의 DBox 픽셀 크기(정확히는 면적)
 
+        self.first_square = cfg.get('first_square', cfg['min_sizes'][0])
         self.aspect_ratios = cfg['aspect_ratios']  # 정사각형의 DBox의 화면비(종횡비)
 
     def make_dbox_list(self):
@@ -457,7 +463,8 @@ class DBox(object):
                 # 화면비 1의 작은 DBox [cx,cy, width, height]
                 # 'min_sizes': [30, 60, 111, 162, 213, 264]
                 s_k = self.min_sizes[k]/self.image_size
-                mean += [cx, cy, s_k, s_k]
+                square = self.first_square / self.image_size if k == 0 else s_k
+                mean += [cx, cy, square, square]
 
                 # 화면비 1의 큰 DBox [cx,cy, width, height]
                 # 'max_sizes': [60, 111, 162, 213, 264, 315],
@@ -544,16 +551,7 @@ def nm_suppression(boxes, scores, overlap=0.45, top_k=200):
     y2 = boxes[:, 3]
     area = torch.mul(x2 - x1, y2 - y1)
 
-    # boxes를 복사한다. 나중에 BBox 중복도(IOU) 계산시의 모형으로 준비
-    tmp_x1 = boxes.new()
-    tmp_y1 = boxes.new()
-    tmp_x2 = boxes.new()
-    tmp_y2 = boxes.new()
-    tmp_w = boxes.new()
-    tmp_h = boxes.new()
-
-    # socre를 오름차순으로 나열한다
-    v, idx = scores.sort(0)
+    _, idx = scores.sort(0)
 
     # 상위 top_k개(200개)의 BBox의 index를 꺼낸다(200개 존재하지 않는 경우도 있음)
     idx = idx[-top_k:]
@@ -574,40 +572,12 @@ def nm_suppression(boxes, scores, overlap=0.45, top_k=200):
         # 현재 conf 최대의 index를 keep에 저장했으므로, idx를 하나 감소시킴
         idx = idx[:-1]
 
-        # -------------------
-        # 이제부터 keep에 저장한 BBox과 크게 겹치는 BBox를 추출하여 삭제한다
-        # -------------------
-        # 하나 감소시킨 idx까지의 BBox를, out으로 지정한 변수로 작성한다
-        torch.index_select(x1, 0, idx, out=tmp_x1)
-        torch.index_select(y1, 0, idx, out=tmp_y1)
-        torch.index_select(x2, 0, idx, out=tmp_x2)
-        torch.index_select(y2, 0, idx, out=tmp_y2)
-
-        # 모든 BBox에 대해, 현재 BBox=index가 i로 겹치는 값까지로 설정(clamp)
-        tmp_x1 = torch.clamp(tmp_x1, min=x1[i])
-        tmp_y1 = torch.clamp(tmp_y1, min=y1[i])
-        tmp_x2 = torch.clamp(tmp_x2, max=x2[i])
-        tmp_y2 = torch.clamp(tmp_y2, max=y2[i])
-
-        # w와 h의 텐서 크기를 index를 하나 줄인 것으로 한다
-        tmp_w.resize_as_(tmp_x2)
-        tmp_h.resize_as_(tmp_y2)
-
-        # clamp한 상태에서 BBox의 폭과 높이를 구한다
-        tmp_w = tmp_x2 - tmp_x1
-        tmp_h = tmp_y2 - tmp_y1
-
-        # 폭이나 높이가 음수인 것은 0으로 한다
-        tmp_w = torch.clamp(tmp_w, min=0.0)
-        tmp_h = torch.clamp(tmp_h, min=0.0)
-
-        # clamp된 상태의 면적을 구한다
-        inter = tmp_w*tmp_h
-
-        # IoU = intersect부분 / (area(a) + area(b) - intersect부분)의 계산
-        rem_areas = torch.index_select(area, 0, idx)  # 각 BBox의 원래 면적
-        union = (rem_areas - inter) + area[i]  # 두 구역의 합(OR)의 면적
-        IoU = inter/union
+        # Select fresh views as the candidate count shrinks each iteration.
+        lo = torch.maximum(boxes[idx, :2], boxes[i, :2])
+        hi = torch.minimum(boxes[idx, 2:], boxes[i, 2:])
+        inter = (hi - lo).clamp_min(0).prod(dim=1)
+        union = area[idx] + area[i] - inter
+        IoU = inter / union.clamp_min(1e-12)
 
         # IoU가 overlap보다 작은 idx만 남긴다
         idx = idx[IoU.le(overlap)]  # le은 Less than or Equal to 처리를 하는 연산입니다
@@ -663,7 +633,7 @@ class Detect(Function):
         conf_data = self.softmax(conf_data)
 
         # 출력 형식을 작성한다. 텐서 크기는 [minibatch수, 21, 200, 5]
-        output = torch.zeros(num_batch, num_classes, self.top_k, 5)
+        output = loc_data.new_zeros(num_batch, num_classes, self.top_k, 5)
 
         # cof_data를 [batch_num,8732,num_classes]에서 [batch_num, num_classes,8732]에 순서 변경
         conf_preds = conf_data.transpose(2, 1)
@@ -734,11 +704,11 @@ class SSD(nn.Module):
 
         # DBox 작성
         dbox = DBox(cfg)
-        self.dbox_list = dbox.make_dbox_list()
+        self.register_buffer("dbox_list", dbox.make_dbox_list(), persistent=False)
 
         # 추론시에는 "Detect" 클래스를 준비합니다
         if phase == 'inference':
-            self.detect = Detect()
+            self.detect = Detect
 
     def forward(self, x):
         sources = list()  # loc와 conf로의 입력 source1-6을 저장
@@ -865,6 +835,10 @@ class MultiBoxLoss(nn.Module):
             labels = targets[idx][:, -1].to(self.device)
 
             # 디폴트 박스(default boxes, priors, anchor boxes)를 새로운 변수로 준비
+            if not len(truths):
+                conf_t_label[idx].zero_()
+                loc_t[idx].zero_()
+                continue
             dbox = dbox_list.to(self.device)
 
             # match 함수를 실행하여 loc_t와 conf_t_label의 내용을 갱신한다
@@ -984,7 +958,7 @@ class MultiBoxLoss(nn.Module):
         loss_c_neg = F.cross_entropy(neg_conf, neg_conf_t_label, reduction='sum')
 
         # 물체를 발견한 BBox의 수 N(전체 미니 배치의 합계)으로 손실을 나눔
-        N = num_pos.sum()
+        N = num_pos.sum().clamp_min(1)
         loss_l /= N
         #loss_c /= N
         loss_c = (loss_c_pos + loss_c_neg)/N

@@ -1,3 +1,4 @@
+from utils.config import config, voc_classes
 # 패키지 import
 import argparse
 from pathlib import Path
@@ -41,7 +42,7 @@ def train_model(net, dataloaders_dict, criterion, optimizer, start_epoch, end_ep
     net.to(device)
 
     # 네트워크가 어느 정도 고정되면, 고속화시킨다
-    torch.backends.cudnn.benchmark = True
+    torch.backends.cudnn.benchmark = False
 
     # 반복자의 카운터 설정
     iteration = 1
@@ -101,6 +102,8 @@ def train_model(net, dataloaders_dict, criterion, optimizer, start_epoch, end_ep
 
                     # 훈련시에는 역전파(Backpropagation)
 
+                    if not torch.isfinite(loss):
+                        raise FloatingPointError("Nonfinite SSD loss")
                     loss.backward()  # 경사 계산
 
                     # 경사가 너무 커지면 계산이 불안정해지므로, clip에서 최대라도 경사 2.0에 고정
@@ -168,7 +171,18 @@ def main():
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--interval", type=int, default=10)
     parser.add_argument("--output", type=Path, default=Path("runs/ssd300"))
+    parser.add_argument("--first-scale", type=float, default=30)
+    parser.add_argument("--seed", type=int, default=1234)
+    parser.add_argument("--cpu", action="store_true")
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--weight-decay", type=float, default=5e-2)
+    parser.add_argument("--square-only", action="store_true")
     args = parser.parse_args()
+    if args.cpu:
+        import os
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+        torch.set_num_threads(min(torch.get_num_threads(), 4))
+    config(args.first_scale, args.square_only)
     if min(args.epochs, args.batch_size, args.interval) < 1 or args.start_epoch < 0:
         parser.error("Use positive counts and a nonnegative start epoch.")
     if args.start_epoch and not args.weights:
@@ -181,9 +195,9 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
 
     # 1. 난수 시드 설정
-    torch.manual_seed(1234)
-    np.random.seed(1234)
-    random.seed(1234)
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
+    random.seed(args.seed)
 
 
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -195,11 +209,6 @@ def main():
         rootpath)
 
     # Dataset 작성
-    voc_classes = ['aeroplane', 'bicycle', 'bird', 'boat',
-                   'bottle', 'bus', 'car', 'cat', 'chair',
-                   'cow', 'diningtable', 'dog', 'horse',
-                   'motorbike', 'person', 'pottedplant',
-                   'sheep', 'sofa', 'train', 'tvmonitor']
     color_mean = (104, 117, 123)  # (BGR) 색의 평균값
     input_size = 300  # 이미지의 input 크기를 300×300으로 설정
 
@@ -227,19 +236,10 @@ def main():
     # 3. 네트워크 모델을 작성한다
 
     # SSD300 설정
-    ssd_cfg = {
-        'num_classes': 21,  # 배경 클래스를 포함한 총 클래스 수
-        'input_size': 300,  # 이미지의 입력 크기
-        'bbox_aspect_num': [4, 6, 6, 6, 4, 4],  # 출력할 DBox의 화면비의 종류
-        'feature_maps': [38, 19, 10, 5, 3, 1],  # 각 source의 이미지 크기
-        'steps': [8, 16, 32, 64, 100, 300],
-        'min_sizes': [30, 60, 111, 162, 213, 264],  # DBOX의 크기(최소)
-        'max_sizes': [60, 111, 162, 213, 264, 315],  # DBOX의 크기(최대)
-        'aspect_ratios': [[2], [2, 3], [2, 3], [2, 3], [2], [2]],
-    }
-
-
-    # SSD 네트워크 모델
+    ssd_cfg = config(args.first_scale, args.square_only)
+    import json
+    (args.output / "config.json").write_text(
+        json.dumps(vars(args), default=str, indent=2), encoding="utf8")
     net = SSD(phase="train", cfg=ssd_cfg)
 
 
@@ -257,8 +257,8 @@ def main():
     criterion = MultiBoxLoss(jaccard_thresh=0.5, neg_pos=3, device=device)
 
     # 최적화 기법의 설정
-    optimizer = optim.SGD(net.parameters(), lr=1e-3,
-                          momentum=0.9, weight_decay=5e-2)  #5e-4에서 5e-2로 수정
+    optimizer = optim.SGD(net.parameters(), lr=args.lr,
+                          momentum=0.9, weight_decay=args.weight_decay)  #5e-4에서 5e-2로 수정
 
 
     # 5. 학습 및 검증을 실시

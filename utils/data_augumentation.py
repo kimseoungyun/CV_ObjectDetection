@@ -239,6 +239,8 @@ class RandomSampleCrop(object):
 
     def __call__(self, image, boxes=None, labels=None):
         height, width, _ = image.shape
+        if not len(boxes):
+            return image, boxes, labels
         while True:
             # randomly choose a mode
             mode = self.sample_options[random.randint(len(self.sample_options))]
