@@ -1,0 +1,30 @@
+{
+  "devices": [
+    "NPU.0"
+  ],
+  "checkpoint": false,
+  "input_scales": [
+    1,
+    0.01,
+    128,
+    0
+  ],
+  "relative_l2": [
+    {
+      "location": 0.0005530677412603588,
+      "classification": 0.0005692755106619532
+    },
+    {
+      "location": 0.0005354061751817778,
+      "classification": 0.0005545518551990449
+    },
+    {
+      "location": 0.001020138911711435,
+      "classification": 0.0009660429299441157
+    },
+    {
+      "location": 0.0005911078715891131,
+      "classification": 0.0005394294252159188
+    }
+  ]
+}
